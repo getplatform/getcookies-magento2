@@ -1,0 +1,52 @@
+<?xml version="1.0"?>
+<!--
+/**
+ * GetCookie Admin Configuration
+ */
+-->
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Config:etc/system_file.xsd">
+    <system>
+        <tab id="getcookie" translate="label" sortOrder="300">
+            <label>GetCookies</label>
+        </tab>
+        <section id="getcookie_settings" translate="label" type="text" sortOrder="100" showInDefault="1" showInWebsite="1" showInStore="1">
+            <label>Cookie Consent Settings</label>
+            <tab>getcookie</tab>
+            <resource>GetCookie_CookieConsent::config</resource>
+            <group id="general" translate="label" type="text" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="1">
+                <label>General Settings</label>
+                <field id="connect_actions" translate="label" type="button" sortOrder="5" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>Quick Connect &amp; Preview</label>
+                    <frontend_model>GetCookie\CookieConsent\Block\Adminhtml\System\Config\Connect</frontend_model>
+                </field>
+                <field id="enabled" translate="label" type="select" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>Enable Cookie Consent</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                </field>
+                <field id="standalone_free_mode" translate="label" type="select" sortOrder="15" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>Free Standalone Mode (No Account Needed)</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <comment>Shows a working GDPR &amp; Google Consent Mode v2 banner with a discreet "Powered by GetCookies" badge when Domain ID is empty.</comment>
+                    <depends>
+                        <field id="enabled">1</field>
+                    </depends>
+                </field>
+                <field id="domain_id" translate="label" type="text" sortOrder="20" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>GetCookies Domain ID</label>
+                    <comment><![CDATA[Optional if using Free Standalone Mode. Paste your Domain UUID (or the full loader &lt;script&gt; snippet — the UUID is extracted automatically). Manage banner design and scans at <a href="https://getcookies.co/dashboard" target="_blank" rel="noopener noreferrer">getcookies.co/dashboard</a>.]]></comment>
+                    <depends>
+                        <field id="enabled">1</field>
+                    </depends>
+                </field>
+                <field id="api_key" translate="label" type="obscure" sortOrder="30" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>API Key</label>
+                    <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
+                    <comment>Your GetCookies API key (optional)</comment>
+                    <depends>
+                        <field id="enabled">1</field>
+                    </depends>
+                </field>
+            </group>
+        </section>
+    </system>
+</config>

@@ -1,0 +1,62 @@
+<?php
+/**
+ * GetCookie Widget Template
+ *
+ * @var $block \GetCookie\CookieConsent\Block\Widget
+ * @var $secureRenderer \Magento\Framework\View\Helper\SecureHtmlRenderer|null
+ */
+?>
+<?php if ($block->isEnabled() && ($block->getDomainId() || $block->isStandaloneEnabled())): ?>
+    <!-- GetCookie Widget: synchronous on purpose (no async or defer), before any Google tag.
+         data-cfasync="false" keeps Cloudflare Rocket Loader from delaying it. -->
+    <?php if ($block->getDomainId()): ?>
+    <script
+        src="https://api.getcookies.co/api/v1/widget/loader.js?id=<?= $block->escapeUrl($block->getDomainId()) ?>"
+        data-domain-id="<?= $block->escapeHtmlAttr($block->getDomainId()) ?>"
+        data-platform="magento"
+        data-cfasync="false"
+        data-no-optimize="1"
+        data-no-defer="1"
+        <?= $block->isPreviewMode() ? 'data-preview="true"' : '' ?>
+    ></script>
+    <?php else: ?>
+    <?= /* @noEscape */ $block->renderStandaloneScriptTag() ?>
+    <?php endif; ?>
+    <?php
+    $scriptString = <<<'JS'
+        (function () {
+            function syncMagentoConsent(detail) {
+                var cats = (detail && detail.categories) ? detail.categories : detail;
+                if (!cats || typeof cats !== 'object') return;
+                var allowed = Boolean(cats.analytics || cats.marketing || cats.preferences);
+                var payload = encodeURIComponent(JSON.stringify({ '1': allowed ? 1 : 0 }));
+                var maxAge = 365 * 24 * 60 * 60;
+                document.cookie = 'user_allowed_save_cookie=' + payload + '; path=/; max-age=' + maxAge + '; SameSite=Lax';
+            }
+            function bind() {
+                if (!window.GetCookies) return;
+                if (typeof window.GetCookies.onConsentChange === 'function') {
+                    window.GetCookies.onConsentChange(syncMagentoConsent);
+                }
+                if (typeof window.GetCookies.getConsent === 'function') {
+                    var current = window.GetCookies.getConsent();
+                    if (current) syncMagentoConsent(current);
+                }
+            }
+            if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', bind);
+            } else {
+                bind();
+            }
+        })();
+JS;
+    ?>
+    <?php if (isset($secureRenderer)): ?>
+        <?= /* @noEscape */ $secureRenderer->renderTag('script', ['data-cfasync' => 'false'], $scriptString, false) ?>
+    <?php else: ?>
+        <script data-cfasync="false">
+            <?= /* @noEscape */ $scriptString ?>
+        </script>
+    <?php endif; ?>
+    <!-- End GetCookie Widget -->
+<?php endif; ?>

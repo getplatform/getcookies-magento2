@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<!--
+/**
+ * GetCookie Frontend Layout
+ */
+-->
+<page xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:framework:View/Layout/etc/page_configuration.xsd">
+    <body>
+        <!-- before="-": first in head.additional, above Google Analytics, Google Tag
+             Manager or any other module's head code. The loader sets the Consent
+             Mode defaults, and Google tags only read defaults queued before them. -->
+        <referenceBlock name="head.additional">
+            <block class="GetCookie\CookieConsent\Block\Widget" name="getcookie.widget" template="GetCookie_CookieConsent::widget.phtml" before="-" />
+        </referenceBlock>
+    </body>
+</page>

@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Store:etc/config.xsd">
+    <default>
+        <getcookie_settings>
+            <general>
+                <enabled>1</enabled>
+                <domain_id></domain_id>
+                <standalone_free_mode>1</standalone_free_mode>
+            </general>
+        </getcookie_settings>
+    </default>
+</config>
