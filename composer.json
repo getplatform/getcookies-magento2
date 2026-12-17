@@ -1,0 +1,28 @@
+{
+    "name": "getcookies/module-cookie-consent",
+    "description": "GetCookies GDPR/CCPA Cookie Consent for Magento 2",
+    "type": "magento2-module",
+    "license": "MIT",
+    "authors": [
+        {
+            "name": "Getia AS",
+            "email": "support@getcookies.co",
+            "homepage": "https://getcookies.co"
+        }
+    ],
+    "require": {
+        "php": "^7.4|^8.0",
+        "magento/framework": "^102.0|^103.0",
+        "magento/module-backend": "^102.0|^103.0",
+        "magento/module-checkout": "^100.4",
+        "magento/module-store": "^101.1"
+    },
+    "autoload": {
+        "files": [
+            "registration.php"
+        ],
+        "psr-4": {
+            "GetCookie\\CookieConsent\\": ""
+        }
+    }
+}

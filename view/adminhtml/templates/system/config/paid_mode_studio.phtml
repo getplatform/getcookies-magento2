@@ -1,0 +1,605 @@
+<?php
+/**
+ * @var \GetCookie\CookieConsent\Block\Adminhtml\System\Config\PaidModeStudio $block
+ * @var \Magento\Framework\View\Helper\SecureHtmlRenderer|null $secureRenderer
+ */
+$domainId = $block->getDomainId();
+$pluginToken = $block->getPluginToken();
+$storeBaseUrl = $block->getStoreBaseUrl();
+$connectUrl = $block->getConnectUrl();
+$declarationSnippet = $block->getDeclarationSnippet();
+?>
+<div
+    id="getcookies-magento-studio-root"
+    data-domain-id="<?= $block->escapeHtmlAttr($domainId) ?>"
+    data-plugin-token="<?= $block->escapeHtmlAttr($pluginToken) ?>"
+    data-api-base="https://getcookies.co"
+    data-shop-url="<?= $block->escapeHtmlAttr($storeBaseUrl) ?>"
+    data-connect-url="<?= $block->escapeHtmlAttr($connectUrl) ?>"
+    data-declaration-snippet="<?= $block->escapeHtmlAttr($declarationSnippet) ?>"
+></div>
+
+<?php
+$scriptString = <<<'JS'
+(function () {
+    'use strict';
+
+    var VALID_POSITIONS = [
+        'bottom-left',
+        'bottom-right',
+        'bottom-center',
+        'bottom-bar',
+        'top-left',
+        'top-right',
+        'top-center',
+        'top-bar',
+        'center',
+        'center-modal'
+    ];
+
+    var SAMPLE_COOKIES = [
+        { name: 'PHPSESSID', domain: 'your-store.com', category_label: 'Necessary', duration: 'Session', description: 'Maintains visitor session state across Magento storefront pages.', visible: true },
+        { name: 'form_key', domain: 'your-store.com', category_label: 'Necessary', duration: 'Session', description: 'Protects Magento forms and checkout actions against CSRF.', visible: true },
+        { name: 'mage-cache-sessid', domain: 'your-store.com', category_label: 'Necessary', duration: 'Session', description: 'Tracks local browser cache state for customer sections.', visible: true },
+        { name: '_ga', domain: '.your-store.com', category_label: 'Analytics', duration: '2 years', description: 'Used by Google Analytics to distinguish unique visitors.', visible: true },
+        { name: '_fbp', domain: '.your-store.com', category_label: 'Marketing', duration: '90 days', description: 'Used by Meta to measure ad performance.', visible: false }
+    ];
+
+    function esc(str) {
+        return String(str == null ? '' : str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function normalizeHex(val, fallback) {
+        var s = String(val || '').trim();
+        return /^#[0-9a-f]{6}$/i.test(s) ? s.toLowerCase() : fallback;
+    }
+
+    function cookieKey(c) {
+        if (c && c.visibility_key) return String(c.visibility_key);
+        return String((c && c.name) || '') + '|' + String((c && c.domain) || '');
+    }
+
+    function copyText(text, btn) {
+        var orig = btn.textContent;
+        function done() {
+            btn.textContent = 'Copied!';
+            setTimeout(function () { btn.textContent = orig; }, 1600);
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(done).catch(function () {
+                fallbackCopy(text);
+                done();
+            });
+        } else {
+            fallbackCopy(text);
+            done();
+        }
+    }
+
+    function fallbackCopy(text) {
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); } catch (e) {}
+        document.body.removeChild(ta);
+    }
+
+    function apiFetch(url, options, token) {
+        var headers = { 'Content-Type': 'application/json' };
+        if (token) {
+            headers['Authorization'] = 'Bearer ' + token;
+        }
+        var opts = Object.assign({ method: 'GET', headers: headers }, options || {});
+        if (options && options.headers) {
+            opts.headers = Object.assign({}, headers, options.headers);
+        }
+        return fetch(url, opts).then(function (res) {
+            return res.json().catch(function () { return {}; }).then(function (data) {
+                if (!res.ok) {
+                    var msg = (data && (data.detail || data.message || data.error)) || ('HTTP ' + res.status);
+                    throw new Error(msg);
+                }
+                return data;
+            });
+        });
+    }
+
+    function initStudio() {
+        var root = document.getElementById('getcookies-magento-studio-root');
+        if (!root) return;
+
+        var domainId = (root.getAttribute('data-domain-id') || '').trim();
+        var token = (root.getAttribute('data-plugin-token') || '').trim();
+        var apiBase = (root.getAttribute('data-api-base') || 'https://getcookies.co').replace(/\/+$/, '');
+        var shopUrl = root.getAttribute('data-shop-url') || '';
+        var connectUrl = root.getAttribute('data-connect-url') || 'https://getcookies.co/connect-site?platform=magento';
+        var declSnippet = root.getAttribute('data-declaration-snippet') || '{{block class="GetCookie\\CookieConsent\\Block\\Declaration"}}';
+
+        var state = {
+            loading: false,
+            error: '',
+            status: null,
+            cookies: [],
+            filterText: '',
+            feedback: { target: '', type: '', text: '' }
+        };
+
+        function readLiveInputs() {
+            var domInp = document.getElementById('getcookie_settings_general_domain_id');
+            if (domInp && domInp.value.trim()) {
+                var m = domInp.value.trim().match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+                if (m) domainId = m[0].toLowerCase();
+            }
+            var tokInp = document.getElementById('getcookie_settings_general_plugin_token');
+            if (tokInp && tokInp.value.trim() && tokInp.value.trim().indexOf('*') === -1) {
+                token = tokInp.value.trim();
+            }
+        }
+
+        function setFeedback(target, type, text) {
+            state.feedback = { target: target, type: type, text: text };
+            render();
+        }
+
+        function loadStatus() {
+            readLiveInputs();
+            if (!domainId) {
+                state.status = null;
+                state.loading = false;
+                render();
+                return;
+            }
+            state.loading = true;
+            state.error = '';
+            render();
+
+            apiFetch(apiBase + '/api/v1/plugin/domains/' + encodeURIComponent(domainId) + '/status', { method: 'GET' }, token)
+                .then(function (data) {
+                    state.status = data;
+                    state.cookies = (data.declaration && Array.isArray(data.declaration.cookies)) ? data.declaration.cookies.slice() : [];
+                    state.loading = false;
+                    render();
+                })
+                .catch(function (err) {
+                    state.error = err.message || 'Unable to load domain status.';
+                    state.loading = false;
+                    render();
+                });
+        }
+
+        function renderFeedback(target) {
+            if (!state.feedback.text || state.feedback.target !== target) return '';
+            var cls = state.feedback.type === 'error' ? 'gcm-alert-err' : 'gcm-alert-ok';
+            return '<div class="gcm-alert ' + cls + '">' + esc(state.feedback.text) + '</div>';
+        }
+
+        function renderColorField(id, label, value) {
+            return '<div class="gcm-field">'
+                + '<label for="' + id + '">' + esc(label) + '</label>'
+                + '<div class="gcm-color-wrap">'
+                + '<input type="color" id="' + id + '" value="' + esc(value) + '" />'
+                + '<code class="gcm-tabular">' + esc(value) + '</code>'
+                + '</div>'
+                + '</div>';
+        }
+
+        function renderLockedPreview(status) {
+            var urls = (status && status.urls) || {};
+            var upgradeUrl = urls.upgrade || (domainId ? apiBase + '/billing?domain=' + encodeURIComponent(domainId) + '&utm_source=cms_plugin' : apiBase + '/billing?utm_source=cms_plugin');
+            var cookies = (status && status.declaration && Array.isArray(status.declaration.cookies) && status.declaration.cookies.length > 0)
+                ? status.declaration.cookies
+                : SAMPLE_COOKIES;
+            var isRealList = !!(status && status.declaration && Array.isArray(status.declaration.cookies) && status.declaration.cookies.length > 0);
+            var totalCount = isRealList ? (status.declaration.total_detected_cookies || cookies.length) : cookies.length;
+
+            var cookieRows = cookies.slice(0, 6).map(function (c) {
+                return '<label class="gcm-cookie-row gcm-locked-row">'
+                    + '<input type="checkbox" disabled ' + (c.visible !== false ? 'checked' : '') + ' />'
+                    + '<div class="gcm-cookie-meta">'
+                    + '<div class="gcm-cookie-title"><strong>' + esc(c.name) + '</strong> <span class="gcm-pill">' + esc(c.category_label || c.category || 'Cookie') + '</span> <span class="gcm-muted">' + esc(c.domain || '') + '</span></div>'
+                    + '<div class="gcm-muted gcm-small">' + esc(c.duration || 'Session') + (c.description ? ' — ' + esc(c.description) : '') + '</div>'
+                    + '</div></label>';
+            }).join('');
+
+            return '<div class="gcm-card gcm-preview-card">'
+                + '<div class="gcm-header-row">'
+                + '<div>'
+                + '<span class="gcm-badge gcm-badge-preview">Paid Mode Preview</span>'
+                + '<h3 class="gcm-title">Always-Updated Legal Cookie List on Your Cookie Page</h3>'
+                + '<p class="gcm-subtitle">Automatically publish a live, legally compliant list of active cookies on your Magento CMS Cookie Policy page—zero manual upkeep, plus 1-click theme matching.</p>'
+                + '</div>'
+                + '<a href="' + esc(domainId ? upgradeUrl : connectUrl) + '" target="_blank" rel="noopener noreferrer" class="gcm-btn gcm-btn-cta">'
+                + (domainId ? 'Activate Paid Mode on GetCookies.co &rarr;' : 'Connect &amp; Activate Paid Mode &rarr;')
+                + '</a>'
+                + '</div>'
+                + '<div class="gcm-grid">'
+                + '<div class="gcm-subcard">'
+                + '<div class="gcm-subcard-head"><span aria-hidden="true">&#128274;</span> <strong>1. Dynamic Cookie Page &amp; Per-Cookie Visibility</strong></div>'
+                + '<p class="gcm-muted gcm-small">Insert <code>' + esc(declSnippet) + '</code> into any Magento CMS page. Choose accordion, table, cards, or flat layout and control which detected cookies are displayed.</p>'
+                + '<div class="gcm-count-bar gcm-tabular">' + (isRealList ? ('Detected on your store: ' + totalCount + ' cookies') : ('Preview: ' + totalCount + ' sample cookies')) + '</div>'
+                + '<div class="gcm-cookie-list gcm-locked-area">' + cookieRows + '</div>'
+                + '</div>'
+                + '<div class="gcm-subcard">'
+                + '<div class="gcm-subcard-head"><span aria-hidden="true">&#128274;</span> <strong>2. 1-Click Match Storefront Design &amp; Styling</strong></div>'
+                + '<p class="gcm-muted gcm-small">Extract your Magento storefront palette, font, and corner radius in 1 click, then fine-tune banner colors and position directly in Magento Admin.</p>'
+                + '<div class="gcm-locked-area">'
+                + '<button type="button" class="gcm-btn gcm-btn-secondary" disabled style="margin-bottom:12px;">Match Storefront Design (1 Click)</button>'
+                + '<div class="gcm-swatch-row">'
+                + '<span class="gcm-swatch" style="background:#1976d2;" title="Primary"></span>'
+                + '<span class="gcm-swatch" style="background:#ffffff;" title="Background"></span>'
+                + '<span class="gcm-swatch" style="background:#111827;" title="Text"></span>'
+                + '<span class="gcm-swatch" style="background:#1565c0;" title="Accent"></span>'
+                + '<span class="gcm-muted gcm-small">Box / Banner / Bar &bull; Position &bull; Radius</span>'
+                + '</div>'
+                + '</div>'
+                + '<div style="margin-top:14px;">'
+                + '<a href="' + esc(upgradeUrl) + '" target="_blank" rel="noopener noreferrer" class="gcm-btn gcm-btn-cta" style="width:100%;justify-content:center;">Activate Paid Mode on GetCookies.co &rarr;</a>'
+                + '</div>'
+                + '</div>'
+                + '</div>'
+                + '</div>';
+        }
+
+        function renderPaidStudio(status) {
+            var urls = status.urls || {};
+            var app = status.appearance || {};
+            var decl = status.declaration || {};
+            var declSummary = status.declaration_summary || {};
+            var tier = String(status.plan_tier || 'starter').toUpperCase();
+            var isAuth = Boolean(status.authenticated);
+
+            if (!isAuth) {
+                return '<div class="gcm-card">'
+                    + '<div class="gcm-header-row">'
+                    + '<div><span class="gcm-badge gcm-badge-paid">Paid Mode Active (' + esc(tier) + ')</span>'
+                    + '<h3 class="gcm-title">Connect Plugin API Token to Unlock In-Admin Controls</h3>'
+                    + '<p class="gcm-subtitle">Your domain has Paid Mode enabled! Reconnect in 1 click above or paste your <code>gcpat_...</code> Plugin API Token below and click Save Config to unlock 1-Click Design Match, Banner Customizer, and Cookie Visibility toggles.</p>'
+                    + '</div>'
+                    + '<div style="display:flex;gap:8px;flex-wrap:wrap;">'
+                    + (urls.widget_editor ? '<a href="' + esc(urls.widget_editor) + '" target="_blank" rel="noopener noreferrer" class="gcm-btn gcm-btn-secondary">Open Visual Editor &rarr;</a>' : '')
+                    + (urls.declaration_editor ? '<a href="' + esc(urls.declaration_editor) + '" target="_blank" rel="noopener noreferrer" class="gcm-btn gcm-btn-primary">Cookie Declaration &rarr;</a>' : '')
+                    + '</div>'
+                    + '</div></div>';
+            }
+
+            var layoutVal = app.layout || 'box';
+            var posVal = app.position || 'bottom-left';
+            var radiusVal = app.border_radius != null ? app.border_radius : 8;
+            var primaryColor = normalizeHex(app.primary_color, '#1976d2');
+            var bgColor = normalizeHex(app.background_color, '#ffffff');
+            var textColor = normalizeHex(app.text_color, '#111827');
+            var btnColor = normalizeHex(app.button_color || app.primary_color, '#1976d2');
+            var btnTextColor = normalizeHex(app.button_text_color, '#ffffff');
+
+            var declLayout = decl.layout || declSummary.layout || 'accordion';
+            var filter = state.filterText.trim().toLowerCase();
+            var totalCount = state.cookies.length;
+            var visibleCount = state.cookies.filter(function (c) { return c.visible !== false; }).length;
+
+            var filteredCookies = state.cookies.filter(function (c) {
+                if (!filter) return true;
+                var hay = ((c.name || '') + ' ' + (c.domain || '') + ' ' + (c.category_label || c.category || '') + ' ' + (c.provider || '')).toLowerCase();
+                return hay.indexOf(filter) !== -1;
+            });
+
+            var cookieRowsHtml = filteredCookies.length === 0
+                ? '<div class="gcm-muted gcm-small" style="padding:12px;">No cookies match your filter. Run a scan on GetCookies.co if your list is empty.</div>'
+                : filteredCookies.map(function (c) {
+                    var key = cookieKey(c);
+                    return '<label class="gcm-cookie-row">'
+                        + '<input type="checkbox" class="gcm-cookie-cb" data-key="' + esc(key) + '" ' + (c.visible !== false ? 'checked' : '') + ' />'
+                        + '<div class="gcm-cookie-meta">'
+                        + '<div class="gcm-cookie-title"><strong>' + esc(c.name) + '</strong> <span class="gcm-pill">' + esc(c.category_label || c.category || 'Cookie') + '</span> <span class="gcm-muted">' + esc(c.domain || '') + '</span></div>'
+                        + '<div class="gcm-muted gcm-small">' + esc(c.duration || 'Session') + (c.description ? ' — ' + esc(c.description) : '') + '</div>'
+                        + '</div></label>';
+                }).join('');
+
+            var positionOpts = VALID_POSITIONS.map(function (p) {
+                return '<option value="' + esc(p) + '"' + (p === posVal ? ' selected' : '') + '>' + esc(p) + '</option>';
+            }).join('');
+
+            var declLayoutOpts = ['accordion', 'table', 'cards', 'flat'].map(function (l) {
+                return '<option value="' + esc(l) + '"' + (l === declLayout ? ' selected' : '') + '>' + esc(l.charAt(0).toUpperCase() + l.slice(1)) + '</option>';
+            }).join('');
+
+            return '<div class="gcm-card">'
+                + '<div class="gcm-header-row">'
+                + '<div>'
+                + '<span class="gcm-badge gcm-badge-paid">Paid Mode Active &bull; ' + esc(tier) + '</span>'
+                + '<h3 class="gcm-title">GetCookies Paid Mode Studio</h3>'
+                + '<p class="gcm-subtitle">Automatically publish an <strong>always-updated legal list of active cookies</strong> on your CMS Cookie Policy page and match your banner to your storefront theme in 1 click.</p>'
+                + '</div>'
+                + '<button type="button" id="gcm-refresh-status-btn" class="gcm-btn gcm-btn-secondary">Refresh Status</button>'
+                + '</div>'
+                + '<div class="gcm-grid">'
+                + '<div class="gcm-subcard">'
+                + '<div class="gcm-subcard-head"><strong>Always-Updated Legal Cookie Page</strong></div>'
+                + '<p class="gcm-muted gcm-small">Paste this block tag into any Magento CMS page (e.g. Privacy &amp; Cookie Policy) to embed your live cookie declaration:</p>'
+                + '<div class="gcm-snippet-box">'
+                + '<code>' + esc(declSnippet) + '</code>'
+                + '<button type="button" id="gcm-copy-snippet-btn" class="gcm-btn gcm-btn-secondary gcm-btn-sm">Copy</button>'
+                + '</div>'
+                + '<div class="gcm-row-2" style="margin-top:12px;">'
+                + '<div class="gcm-field"><label for="gcm-decl-layout">Cookie Page Layout</label><select id="gcm-decl-layout" class="gcm-control">' + declLayoutOpts + '</select></div>'
+                + '<div class="gcm-field"><label>Active Cookie Visibility</label><div class="gcm-count-bar gcm-tabular" id="gcm-cookie-counter">Showing ' + visibleCount + ' of ' + totalCount + ' detected cookies</div></div>'
+                + '</div>'
+                + '<div class="gcm-toolbar">'
+                + '<input type="search" id="gcm-cookie-filter" class="gcm-control" placeholder="Filter cookies by name, domain, category..." value="' + esc(state.filterText) + '" />'
+                + '<button type="button" id="gcm-select-all-cookies" class="gcm-btn gcm-btn-secondary gcm-btn-sm">Show All</button>'
+                + '<button type="button" id="gcm-hide-all-cookies" class="gcm-btn gcm-btn-secondary gcm-btn-sm">Hide All</button>'
+                + '</div>'
+                + '<div class="gcm-cookie-list" id="gcm-cookie-list">' + cookieRowsHtml + '</div>'
+                + renderFeedback('declaration')
+                + '<div class="gcm-actions-row">'
+                + '<button type="button" id="gcm-save-declaration-btn" class="gcm-btn gcm-btn-primary">Save Cookie Page &amp; Visibility</button>'
+                + (urls.declaration_editor ? '<a href="' + esc(urls.declaration_editor) + '" target="_blank" rel="noopener noreferrer" class="gcm-btn gcm-btn-secondary">Open Cookie Declaration Editor &rarr;</a>' : '')
+                + '</div>'
+                + '</div>'
+                + '<div class="gcm-subcard">'
+                + '<div class="gcm-subcard-head"><strong>1-Click Design Match &amp; Banner Customizer</strong></div>'
+                + '<p class="gcm-muted gcm-small">Analyze <code>' + esc(shopUrl) + '</code> to apply your storefront\'s palette, font, and corner radius, or customize manually below.</p>'
+                + '<div style="margin-bottom:12px;">'
+                + '<button type="button" id="gcm-match-style-btn" class="gcm-btn gcm-btn-cta">Match Storefront Design (1 Click)</button>'
+                + '</div>'
+                + renderFeedback('appearance')
+                + '<div class="gcm-row-3">'
+                + '<div class="gcm-field"><label for="gcm-app-layout">Layout</label><select id="gcm-app-layout" class="gcm-control">'
+                + '<option value="box"' + (layoutVal === 'box' ? ' selected' : '') + '>Box</option>'
+                + '<option value="banner"' + (layoutVal === 'banner' ? ' selected' : '') + '>Banner</option>'
+                + '<option value="bar"' + (layoutVal === 'bar' ? ' selected' : '') + '>Bar</option>'
+                + '</select></div>'
+                + '<div class="gcm-field"><label for="gcm-app-position">Position</label><select id="gcm-app-position" class="gcm-control">' + positionOpts + '</select></div>'
+                + '<div class="gcm-field"><label for="gcm-app-radius">Border Radius (px)</label><input type="number" id="gcm-app-radius" class="gcm-control gcm-tabular" min="0" max="50" value="' + esc(radiusVal) + '" /></div>'
+                + '</div>'
+                + '<div class="gcm-color-grid">'
+                + renderColorField('gcm-col-primary', 'Primary', primaryColor)
+                + renderColorField('gcm-col-bg', 'Background', bgColor)
+                + renderColorField('gcm-col-text', 'Text', textColor)
+                + renderColorField('gcm-col-btn', 'Button', btnColor)
+                + renderColorField('gcm-col-btntext', 'Button Text', btnTextColor)
+                + '</div>'
+                + '<div class="gcm-actions-row">'
+                + '<button type="button" id="gcm-save-appearance-btn" class="gcm-btn gcm-btn-primary">Save Banner Appearance</button>'
+                + (urls.widget_editor ? '<a href="' + esc(urls.widget_editor) + '" target="_blank" rel="noopener noreferrer" class="gcm-btn gcm-btn-secondary">Open Full Visual Editor &rarr;</a>' : '')
+                + '</div>'
+                + '</div>'
+                + '</div>'
+                + '</div>';
+        }
+
+        function render() {
+            var html = '<style>'
+                + '#getcookies-magento-studio-root{margin:6px 0 12px;font-family:"Open Sans","Helvetica Neue",Helvetica,Arial,sans-serif;color:#0f172a;}'
+                + '#getcookies-magento-studio-root *{box-sizing:border-box;}'
+                + '.gcm-card{background:#fff;border:1px solid #d6dce5;border-radius:14px;padding:18px;box-shadow:0 1px 2px rgba(15,23,42,.05),0 6px 18px rgba(15,23,42,.05);}'
+                + '.gcm-preview-card{background:linear-gradient(180deg,#ffffff 0%,#f8fafc 100%);}'
+                + '.gcm-header-row{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:16px;}'
+                + '.gcm-title{margin:6px 0 4px;font-size:17px;font-weight:700;color:#0f172a;}'
+                + '.gcm-subtitle{margin:0;font-size:13px;color:#475569;max-width:740px;line-height:1.5;}'
+                + '.gcm-badge{display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.02em;text-transform:uppercase;}'
+                + '.gcm-badge-paid{background:#dcfce7;color:#166534;}'
+                + '.gcm-badge-preview{background:#e0f2fe;color:#075985;}'
+                + '.gcm-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;}'
+                + '.gcm-subcard{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:14px;}'
+                + '.gcm-subcard-head{display:flex;align-items:center;gap:6px;font-size:14px;margin-bottom:6px;color:#0f172a;}'
+                + '.gcm-muted{color:#64748b;}'
+                + '.gcm-small{font-size:12px;line-height:1.45;}'
+                + '.gcm-tabular{font-variant-numeric:tabular-nums;}'
+                + '.gcm-btn{min-height:40px;padding:8px 14px;border-radius:6px;border:1px solid transparent;font-size:13px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px;text-decoration:none;transition:transform 120ms ease-out,background-color 150ms ease,border-color 150ms ease;}'
+                + '.gcm-btn:active:not(:disabled){transform:scale(0.96);}'
+                + '.gcm-btn:disabled{opacity:.6;cursor:not-allowed;}'
+                + '.gcm-btn-sm{min-height:40px;padding:6px 12px;font-size:12px;}'
+                + '.gcm-btn-primary{background:#eb5202;color:#fff;}'
+                + '.gcm-btn-primary:hover:not(:disabled){background:#ba4000;color:#fff;text-decoration:none;}'
+                + '.gcm-btn-cta{background:#0f172a;color:#fff;}'
+                + '.gcm-btn-cta:hover:not(:disabled){background:#1e293b;color:#fff;text-decoration:none;}'
+                + '.gcm-btn-secondary{background:#fff;color:#0f172a;border-color:#cbd5e1;}'
+                + '.gcm-btn-secondary:hover:not(:disabled){background:#f1f5f9;color:#0f172a;text-decoration:none;}'
+                + '.gcm-control{width:100%;min-height:40px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;background:#fff;font-size:13px;color:#0f172a;}'
+                + '.gcm-snippet-box{display:flex;align-items:center;justify-content:space-between;gap:8px;background:#fff;border:1px solid #cbd5e1;border-radius:6px;padding:6px 8px;margin-top:8px;}'
+                + '.gcm-snippet-box code{font-size:12px;overflow-wrap:anywhere;}'
+                + '.gcm-row-2{display:grid;grid-template-columns:1fr 1fr;gap:10px;}'
+                + '.gcm-row-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:12px;}'
+                + '.gcm-field label{display:block;font-size:12px;font-weight:600;color:#334155;margin-bottom:4px;}'
+                + '.gcm-count-bar{min-height:40px;display:flex;align-items:center;padding:6px 10px;background:#fff;border:1px solid #e2e8f0;border-radius:6px;font-size:12px;font-weight:600;color:#1e293b;}'
+                + '.gcm-toolbar{display:flex;gap:8px;margin:10px 0 8px;flex-wrap:wrap;}'
+                + '.gcm-toolbar input{flex:1 1 180px;}'
+                + '.gcm-cookie-list{max-height:240px;overflow-y:auto;background:#fff;border:1px solid #e2e8f0;border-radius:6px;margin-bottom:10px;}'
+                + '.gcm-cookie-row{min-height:40px;padding:8px 10px;display:flex;align-items:flex-start;gap:10px;border-bottom:1px solid #f1f5f9;margin:0;cursor:pointer;font-weight:400;transition:background-color 150ms ease;}'
+                + '.gcm-cookie-row:last-child{border-bottom:none;}'
+                + '.gcm-cookie-row:hover{background:#f8fafc;}'
+                + '.gcm-cookie-row input{margin-top:3px;width:16px;height:16px;flex:0 0 auto;}'
+                + '.gcm-cookie-title{font-size:13px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;}'
+                + '.gcm-pill{background:#e2e8f0;color:#334155;border-radius:999px;padding:1px 7px;font-size:11px;font-weight:600;}'
+                + '.gcm-color-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-bottom:12px;}'
+                + '.gcm-color-wrap{display:flex;align-items:center;gap:6px;min-height:40px;padding:4px 8px;background:#fff;border:1px solid #cbd5e1;border-radius:6px;}'
+                + '.gcm-color-wrap input[type="color"]{width:28px;height:28px;padding:0;border:none;background:none;cursor:pointer;}'
+                + '.gcm-actions-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px;}'
+                + '.gcm-alert{padding:8px 12px;border-radius:6px;font-size:12px;margin:8px 0;}'
+                + '.gcm-alert-ok{background:#dcfce7;color:#166534;border:1px solid #bbf7d0;}'
+                + '.gcm-alert-err{background:#fee2e2;color:#991b1b;border:1px solid #fecaca;}'
+                + '.gcm-locked-area{opacity:.78;}'
+                + '.gcm-locked-row{cursor:default;}'
+                + '.gcm-swatch-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}'
+                + '.gcm-swatch{width:24px;height:24px;border-radius:6px;border:1px solid #cbd5e1;display:inline-block;}'
+                + '</style>';
+
+            if (state.loading) {
+                html += '<div class="gcm-card"><p class="gcm-muted" style="margin:0;">Loading GetCookies Paid Mode status...</p></div>';
+            } else if (state.error) {
+                html += '<div class="gcm-card"><div class="gcm-alert gcm-alert-err">Could not load GetCookies status: ' + esc(state.error) + '</div>'
+                    + '<button type="button" id="gcm-refresh-status-btn" class="gcm-btn gcm-btn-secondary">Retry</button></div>';
+            } else if (state.status && state.status.paid_mode) {
+                html += renderPaidStudio(state.status);
+            } else {
+                html += renderLockedPreview(state.status);
+            }
+
+            root.innerHTML = html;
+            bindEvents();
+        }
+
+        function bindEvents() {
+            var refreshBtn = document.getElementById('gcm-refresh-status-btn');
+            if (refreshBtn) refreshBtn.addEventListener('click', loadStatus);
+
+            var copyBtn = document.getElementById('gcm-copy-snippet-btn');
+            if (copyBtn) {
+                copyBtn.addEventListener('click', function () {
+                    copyText(declSnippet, copyBtn);
+                });
+            }
+
+            var filterInput = document.getElementById('gcm-cookie-filter');
+            if (filterInput) {
+                filterInput.addEventListener('input', function () {
+                    state.filterText = filterInput.value;
+                    var pos = filterInput.selectionStart;
+                    render();
+                    var next = document.getElementById('gcm-cookie-filter');
+                    if (next) {
+                        next.focus();
+                        if (typeof pos === 'number') next.setSelectionRange(pos, pos);
+                    }
+                });
+            }
+
+            root.querySelectorAll('.gcm-cookie-cb').forEach(function (cb) {
+                cb.addEventListener('change', function () {
+                    var key = cb.getAttribute('data-key');
+                    state.cookies.forEach(function (c) {
+                        if (cookieKey(c) === key) c.visible = cb.checked;
+                    });
+                    var counter = document.getElementById('gcm-cookie-counter');
+                    if (counter) {
+                        var visibleCount = state.cookies.filter(function (c) { return c.visible !== false; }).length;
+                        counter.textContent = 'Showing ' + visibleCount + ' of ' + state.cookies.length + ' detected cookies';
+                    }
+                });
+            });
+
+            var showAllBtn = document.getElementById('gcm-select-all-cookies');
+            if (showAllBtn) {
+                showAllBtn.addEventListener('click', function () {
+                    state.cookies.forEach(function (c) { c.visible = true; });
+                    render();
+                });
+            }
+
+            var hideAllBtn = document.getElementById('gcm-hide-all-cookies');
+            if (hideAllBtn) {
+                hideAllBtn.addEventListener('click', function () {
+                    state.cookies.forEach(function (c) { c.visible = false; });
+                    render();
+                });
+            }
+
+            root.querySelectorAll('.gcm-color-wrap input[type="color"]').forEach(function (inp) {
+                inp.addEventListener('input', function () {
+                    var code = inp.parentNode.querySelector('code');
+                    if (code) code.textContent = inp.value.toLowerCase();
+                });
+            });
+
+            var matchBtn = document.getElementById('gcm-match-style-btn');
+            if (matchBtn) {
+                matchBtn.addEventListener('click', function () {
+                    matchBtn.disabled = true;
+                    matchBtn.textContent = 'Matching storefront design...';
+                    apiFetch(apiBase + '/api/v1/plugin/domains/' + encodeURIComponent(domainId) + '/match-style', {
+                        method: 'POST',
+                        body: JSON.stringify({ url: shopUrl, palette_source: 'page', apply: true })
+                    }, token).then(function (data) {
+                        if (state.status && data.appearance) {
+                            state.status.appearance = data.appearance;
+                        }
+                        setFeedback('appearance', 'ok', 'Matched and applied style from ' + (data.analyzed_url || shopUrl) + '!');
+                    }).catch(function (err) {
+                        setFeedback('appearance', 'error', err.message || 'Style match failed.');
+                    });
+                });
+            }
+
+            var saveAppBtn = document.getElementById('gcm-save-appearance-btn');
+            if (saveAppBtn) {
+                saveAppBtn.addEventListener('click', function () {
+                    saveAppBtn.disabled = true;
+                    var payload = {
+                        layout: document.getElementById('gcm-app-layout').value,
+                        position: document.getElementById('gcm-app-position').value,
+                        border_radius: Math.max(0, Math.min(50, parseInt(document.getElementById('gcm-app-radius').value, 10) || 0)),
+                        primary_color: document.getElementById('gcm-col-primary').value,
+                        background_color: document.getElementById('gcm-col-bg').value,
+                        text_color: document.getElementById('gcm-col-text').value,
+                        button_color: document.getElementById('gcm-col-btn').value,
+                        button_text_color: document.getElementById('gcm-col-btntext').value
+                    };
+                    apiFetch(apiBase + '/api/v1/plugin/domains/' + encodeURIComponent(domainId) + '/appearance', {
+                        method: 'PATCH',
+                        body: JSON.stringify(payload)
+                    }, token).then(function (data) {
+                        if (state.status && data.appearance) {
+                            state.status.appearance = data.appearance;
+                        }
+                        setFeedback('appearance', 'ok', 'Banner appearance saved to GetCookies.');
+                    }).catch(function (err) {
+                        setFeedback('appearance', 'error', err.message || 'Could not save banner appearance.');
+                    });
+                });
+            }
+
+            var saveDeclBtn = document.getElementById('gcm-save-declaration-btn');
+            if (saveDeclBtn) {
+                saveDeclBtn.addEventListener('click', function () {
+                    saveDeclBtn.disabled = true;
+                    var layout = document.getElementById('gcm-decl-layout').value;
+                    var hiddenCookies = state.cookies
+                        .filter(function (c) { return c.visible === false; })
+                        .map(cookieKey)
+                        .filter(Boolean);
+
+                    apiFetch(apiBase + '/api/v1/plugin/domains/' + encodeURIComponent(domainId) + '/declaration', {
+                        method: 'PUT',
+                        body: JSON.stringify({ enabled: true, layout: layout, hidden_cookies: hiddenCookies })
+                    }, token).then(function (data) {
+                        if (Array.isArray(data.cookies)) {
+                            state.cookies = data.cookies.slice();
+                        }
+                        if (state.status && state.status.declaration) {
+                            state.status.declaration.layout = layout;
+                            state.status.declaration.hidden_cookies = hiddenCookies;
+                        }
+                        setFeedback('declaration', 'ok', 'Cookie Page layout & visibility saved (' + (data.visible_cookies_count != null ? data.visible_cookies_count : state.cookies.length - hiddenCookies.length) + ' visible).');
+                    }).catch(function (err) {
+                        setFeedback('declaration', 'error', err.message || 'Could not save Cookie Declaration settings.');
+                    });
+                });
+            }
+        }
+
+        loadStatus();
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initStudio);
+    } else {
+        initStudio();
+    }
+})();
+JS;
+?>
+<?php if (isset($secureRenderer)): ?>
+    <?= /* @noEscape */ $secureRenderer->renderTag('script', [], $scriptString, false) ?>
+<?php else: ?>
+    <script>
+        <?= /* @noEscape */ $scriptString ?>
+    </script>
+<?php endif; ?>

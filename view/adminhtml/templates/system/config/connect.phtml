@@ -1,0 +1,116 @@
+<?php
+/**
+ * @var \GetCookie\CookieConsent\Block\Adminhtml\System\Config\Connect $block
+ * @var \Magento\Framework\View\Helper\SecureHtmlRenderer|null $secureRenderer
+ */
+$connectUrl = $block->getConnectUrl();
+$previewUrl = $block->getPreviewUrl();
+$connectState = $block->getConnectState();
+$justConnected = $block->isJustConnected();
+$connectedDomainId = $block->getConnectedDomainId();
+?>
+<div class="getcookies-connect-box" style="padding:12px 14px;border:1px solid #d6d6d6;border-radius:4px;background:#f8fafb;">
+    <?php if ($justConnected): ?>
+        <div id="getcookies-connect-notice" class="message message-success success" style="margin-bottom:10px;padding:8px 12px;">
+            <strong><?= $block->escapeHtml(__('Connected to GetCookies!')) ?></strong>
+            <?= $block->escapeHtml(__('Domain ID %1 saved and caches purged.', $connectedDomainId)) ?>
+        </div>
+    <?php else: ?>
+        <div id="getcookies-connect-notice" class="message message-success success" style="display:none;margin-bottom:10px;padding:8px 12px;"></div>
+    <?php endif; ?>
+
+    <p style="margin:0 0 10px;">
+        <?= $block->escapeHtml(__('Runs immediately in Free Standalone Mode when Domain ID is empty (includes a discreet "Powered by GetCookies" badge). Connect in 1 click for automated cookie scans, consent logs, and ad-free paid plans.')) ?>
+    </p>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+        <button type="button" id="getcookies-connect-btn" class="action-default scalable primary">
+            <span><?= $block->escapeHtml(__('Connect to GetCookies (1 click)')) ?></span>
+        </button>
+        <a href="<?= $block->escapeUrl($previewUrl) ?>" target="_blank" rel="noopener noreferrer" class="action-default scalable">
+            <span><?= $block->escapeHtml(__('Preview Banner')) ?></span>
+        </a>
+    </div>
+</div>
+<?php
+$connectUrlJson = json_encode($connectUrl);
+$expectedStateJson = json_encode($connectState);
+$connectedIdJson = json_encode($connectedDomainId);
+$connectedTokenJson = json_encode($block->getConnectedPluginToken());
+$scriptString = <<<JS
+(function () {
+    if (window.history && window.history.replaceState && window.location.search) {
+        var cur = new URL(window.location.href);
+        if (cur.searchParams.has('gc_plugin_token') || cur.searchParams.has('gc_connected_domain_id') || cur.searchParams.has('gc_state')) {
+            cur.searchParams.delete('gc_plugin_token');
+            cur.searchParams.delete('gc_connected_domain_id');
+            cur.searchParams.delete('gc_state');
+            window.history.replaceState({}, document.title, cur.toString());
+        }
+    }
+
+    var btn = document.getElementById('getcookies-connect-btn');
+    var notice = document.getElementById('getcookies-connect-notice');
+    var connectUrl = {$connectUrlJson};
+    var expectedState = {$expectedStateJson};
+    var connectedId = {$connectedIdJson};
+    var connectedToken = {$connectedTokenJson};
+    var uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\$/i;
+    var popup = null;
+
+    var domainInput = document.getElementById('getcookie_settings_general_domain_id');
+    var tokenInput = document.getElementById('getcookie_settings_general_plugin_token');
+    var enabledSelect = document.getElementById('getcookie_settings_general_enabled');
+
+    if (connectedId && domainInput) {
+        domainInput.value = connectedId;
+        if (enabledSelect) enabledSelect.value = '1';
+    }
+    if (connectedToken && tokenInput) {
+        tokenInput.value = connectedToken;
+    }
+
+    if (btn) {
+        btn.addEventListener('click', function () {
+            var w = 560, h = 720;
+            var left = Math.max(0, Math.round((window.screen.width - w) / 2));
+            var top = Math.max(0, Math.round((window.screen.height - h) / 2));
+            popup = window.open(connectUrl, 'getcookies_connect', 'width=' + w + ',height=' + h + ',left=' + left + ',top=' + top + ',resizable=yes,scrollbars=yes');
+            if (popup) {
+                popup.focus();
+            } else {
+                window.location.href = connectUrl;
+            }
+        });
+    }
+
+    window.addEventListener('message', function (event) {
+        if (event.origin !== 'https://getcookies.co') return;
+        var data = event.data;
+        if (!data || data.type !== 'getcookies:cms-connected' || data.state !== expectedState) return;
+        var domainId = String(data.domainId || '').trim().toLowerCase();
+        if (!uuidPattern.test(domainId)) return;
+
+        var pluginToken = String(data.pluginToken || '').trim();
+        if (domainInput) domainInput.value = domainId;
+        if (pluginToken && tokenInput) tokenInput.value = pluginToken;
+        if (enabledSelect) enabledSelect.value = '1';
+        if (popup && !popup.closed) popup.close();
+
+        if (notice) {
+            notice.textContent = 'Connected to GetCookies! Saving Domain ID ' + domainId + '...';
+            notice.style.display = 'block';
+        }
+
+        var saveBtn = document.getElementById('save');
+        if (saveBtn) saveBtn.click();
+    });
+})();
+JS;
+?>
+<?php if (isset($secureRenderer)): ?>
+    <?= /* @noEscape */ $secureRenderer->renderTag('script', [], $scriptString, false) ?>
+<?php else: ?>
+    <script>
+        <?= /* @noEscape */ $scriptString ?>
+    </script>
+<?php endif; ?>

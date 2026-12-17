@@ -1,0 +1,20 @@
+<?php
+/**
+ * @var \GetCookie\CookieConsent\Block\Declaration $block
+ * @var \Magento\Framework\Escaper $escaper
+ */
+$domainId = $block->getDomainId();
+if (!$domainId) {
+    return;
+}
+$lang = $block->getLanguageCode();
+$layout = $block->getLayoutStyle();
+?>
+<div
+    id="getcookies-declaration"
+    data-getcookies-declaration="true"
+    data-domain-id="<?= $escaper->escapeHtmlAttr($domainId) ?>"
+    data-language="<?= $escaper->escapeHtmlAttr($lang) ?>"
+    <?php if ($layout !== ''): ?>data-layout="<?= $escaper->escapeHtmlAttr($layout) ?>"<?php endif; ?>
+></div>
+<script src="https://getcookies.co/api/v1/widget/cookie-declaration.js" async></script>
